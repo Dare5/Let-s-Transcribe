@@ -1,0 +1,157 @@
+# Let's Transcribe — Final Build Plan (v4)
+
+## Purpose
+
+A personal web app for language learning. Paste a YouTube link or upload a video in Chinese, Japanese, or Korean, and get a sentence-by-sentence transcript with romanization and English translation directly beneath each line — plus a downloadable PDF.
+
+Primary user: the builder, actively learning Chinese, Japanese, and Korean. Secondary purpose: a live, working project to show recruiters, alongside a public GitHub repo.
+
+Not monetized. No ads, no paid tier, no Stripe. **No paid infrastructure** — the whole stack runs on free tiers only, on the Vercel Hobby plan.
+
+## Scope: languages
+
+**v1 build: Chinese, Japanese, Korean only.** Thai, Russian, Tagalog are deferred — the architecture supports them later without redesign.
+
+## What changed in v4 (and why)
+
+| Area | v3 | v4 | Why |
+|---|---|---|---|
+| PDF generation | WeasyPrint (Python, HTML/CSS/Jinja2) | **pdfkit (Node.js)** | WeasyPrint needs native system libraries (Pango, Cairo, GDK-PixBuf) that Vercel's Python runtime doesn't provide and can't `apt-get` into. pdfkit is pure JavaScript, no native dependencies, and its flowing-text API (`doc.text()` auto-wrap, check `doc.y` against page height) fits this project's repeated fixed-block-per-sentence layout well. Trade-off: layout is placed programmatically instead of via HTML/CSS template — a manageable amount of code for this structure. |
+| Runtime split | Single Python backend | **Mixed runtime**: Python function for extraction, Node function for PDF | Lets each piece use the tool best suited to it — yt-dlp (Python, actively maintained against YouTube's frequent changes) for extraction, pdfkit (Node) for PDF — rather than forcing one language to do both. JS-native YouTube extraction libraries (ytdl-core and forks) have a real history of going stale when YouTube changes something; yt-dlp is the more reliable choice specifically for that reason. Vercel supports multiple functions with different runtimes in one project, so this costs nothing architecturally. |
+| Audio extraction | Not fully specified | **Audio-only extraction** (`yt-dlp -f bestaudio`) + `static-ffmpeg` | Vercel Hobby plan hard-caps function duration at 60 seconds (configurable up to that ceiling, no higher without a paid plan). Pulling audio-only (~60-100MB for a 2-hour video) instead of full video (several GB) is likely the difference between fitting in that window and not. `static-ffmpeg` bundles a working ffmpeg binary, avoiding the "no system installs on Vercel" problem the same way it does on Lambda. |
+| Job flow | Single function per job step, loosely specified | **Explicitly split**: one function extracts audio + kicks off Gladia's async job + returns immediately; a separate polling function checks status later | Chaining "extract audio" and "wait for full Gladia transcription" into one function call risks blowing the 60-second ceiling even with fast audio-only extraction, since Gladia's own processing time stacks on top. Splitting keeps every individual function call short. |
+| Fonts | Noto Sans (unified CJK) | **Per-language Noto Sans files** (Noto Sans SC/TC, Noto Sans JP, Noto Sans KR) | The unified Noto Sans CJK font is large; using only the fonts actually needed per language keeps function deployment size down. |
+
+## Proposed tech stack
+
+**Frontend**
+- Next.js on Vercel
+- Google sign-in via Supabase Auth
+
+**Backend — mixed runtime, all on Vercel serverless functions**
+- **Python function(s)**: video/caption fast-path check, `yt-dlp` (audio-only extraction) + `static-ffmpeg`, calls to Gladia (kick-off + poll) and Google Cloud Translation, romanization
+- **Node function**: PDF generation via `pdfkit`
+- No VM, no Caddy, no domain purchase, no self-managed server, no Redis/worker — job coordination happens via a kick-off-then-poll pattern between short-lived functions and Supabase (storing job state/status)
+
+**Job coordination pattern**
+1. Frontend calls a "start job" function → it does the caption check, or extracts audio-only and kicks off Gladia's async job, writes job status to Supabase, and returns immediately (well within the 60s limit).
+2. Frontend polls a lightweight "check status" function every few seconds.
+3. Once Gladia's result is ready, a follow-up step calls Google Cloud Translation, romanizes, and triggers the Node PDF function.
+4. Frontend polls until the job status is "done," then shows the transcript and a PDF download link.
+
+**ASR (speech-to-text)**
+- **Gladia API, async endpoint only** (no live/streaming)
+- YouTube caption fast-path checked first (`youtube-transcript-api`/`yt-dlp`) — skips Gladia entirely when usable captions already exist
+
+**Translation**
+- **Google Cloud Translation API** (NMT, v2/v3)
+
+**Romanization**
+- `pypinyin` (Chinese)
+- `pykakasi`/`cutlet` (Japanese)
+- `korean-romanizer` (Korean)
+
+**PDF generation**
+- `pdfkit` (Node.js) — flowing-text layout, manual pagination via `doc.y` checks
+- Per-language Noto Sans TTF/OTF files, embedded with subsetting, rather than the unified Noto Sans CJK
+
+**Data**
+- Supabase (Postgres + Storage) free tier — also used to pass Gladia a hosted audio URL (extract → upload to Supabase Storage → hand Gladia the URL) rather than raw bytes, and to store job status for the polling pattern
+
+**Security**
+- Supabase Row-Level Security
+- Custom input validation (URL allowlisting, SSRF checks, magic-byte file validation)
+
+**Repo**
+- Public GitHub, MIT license, `.env` + `.env.example`
+
+## Pipeline
+
+1. Caption fast-path check — if usable captions exist, skip ASR entirely and go straight to translation.
+2. If no captions: extract audio-only (`yt-dlp -f bestaudio` + `static-ffmpeg`), upload to Supabase Storage, kick off Gladia's async job with that URL, return immediately.
+3. Poll Gladia until the transcript is ready.
+4. Send resulting text to Google Cloud Translation.
+5. Romanize (Chinese/Japanese/Korean, per-language library).
+6. Assemble sentence-by-sentence layout and generate the PDF via the Node `pdfkit` function.
+7. Frontend polls for job completion; full transcript + PDF appear once ready.
+
+**Layout per sentence** (unchanged):
+> [Original sentence, native script]
+> [Romanization — toggleable]
+> [English translation]
+> [Timestamp — YouTube-sourced only]
+
+## Known risks / pre-build spikes
+
+Both of these should be proven out in isolation (30-60 min each) before building the full pipeline around them:
+
+1. **Audio-only extraction timing.** Confirm `yt-dlp -f bestaudio` + `static-ffmpeg` can extract audio from a near-2-hour video and upload it to Supabase Storage within Vercel Hobby's 60-second function ceiling. This is the one number that needs an actual test, not just an estimate.
+2. **pdfkit CJK rendering.** Confirm per-language Noto Sans fonts embed and render correctly (no missing glyphs, correct line wrapping for CJK scripts) inside a Node serverless function on Vercel, including a quick check of the resulting deployment/function size.
+
+If either spike fails, the fallback is the same for both: revisit whether that one piece needs to move to a VM (which reopens the domain/Caddy question) — not necessarily the whole architecture.
+
+## Free-tier budgeting
+
+- **Gladia**: 10 hours of audio/video per month, resets monthly, never rolls over. A 1-hour video consumes ~10% of the monthly quota. Caption fast-path videos don't touch this quota at all.
+- **Google Translate**: 500,000 characters/month free, resets monthly, never expires. A 10-minute video's transcript is roughly 10,000-15,000 characters; a 1-hour video is roughly 60,000-90,000 characters. Overage beyond the free tier is $20/million characters if ever exceeded.
+- **Vercel Hobby**: function duration capped at 60 seconds max (10s default, configurable up to 60s) — this is the hard constraint driving the audio-only extraction and kickoff/poll split above. No paid tier is in scope for this project.
+- Caption fast-path reduces Gladia usage significantly but does **not** reduce Google Translate usage — captions still need translating.
+- Practical note: send clean, unformatted text to the Translate API (translate first, format afterward) — Google counts every character including markup.
+
+## Auth
+
+Google sign-in only — gates job submission, scopes Library per user.
+
+## Limits
+
+2-hour video-length cap, no daily quota.
+
+## Data retention
+
+Source audio deleted immediately after transcription; PDFs kept indefinitely; Library page per user.
+
+## Security
+
+- Supabase Row-Level Security
+- Custom input validation (URL allowlisting, SSRF checks, magic-byte file validation)
+- (Later) rate limiting, signed URLs
+
+## Repo
+
+Public GitHub, MIT license, secrets in `.env` / `.env.example`.
+
+## Build order (no timeline)
+
+### Phase 1 — Core build, one language
+
+1. Set up the Vercel project (with both Python and Node functions configured) and the Supabase project (Google auth + schema for users/jobs/library). No VM, no domain purchase.
+2. Run the two pre-build spikes above (audio extraction timing, pdfkit CJK rendering) before writing the full pipeline.
+3. Build the caption fast-path + audio-only extraction + Gladia kickoff (Python function), plus the polling function and Supabase job-status tracking.
+4. Build the Google Cloud Translation call and romanization for the chosen language.
+5. Build the PDF generation Node function (`pdfkit`, per-language Noto Sans font, pagination).
+6. Next.js frontend: Google sign-in, submit/status(polling)/download flow, a basic (unstyled) Library list.
+7. Security essentials (URL allowlisting/SSRF checks, file-type/size validation, RLS enabled), deploy, smoke test.
+
+**Deferred out of Phase 1** (not launch-blocking): two-account RLS test harness, Library page styling, timestamps.
+
+### Phase 2 — Language expansion
+
+8. Add Chinese: point Google Translate at the Chinese language code, swap in `pypinyin` and the Noto Sans SC/TC font, test ASR/translation quality on real videos.
+9. Add Korean: same pattern, swap in `korean-romanizer` and Noto Sans KR.
+
+### Phase 3 — Hardening & polish
+
+10. Add timestamps for YouTube-sourced jobs.
+11. RLS testing with two accounts, Library page styling pass, publish the repository publicly (MIT license, clean README, `.env.example`).
+12. (Optional, future) Revisit live transcript streaming — would require moving the backend (or just the streaming piece) to a VM + domain + Caddy, once/if that cost is worth taking on.
+
+## Verification
+
+- End-to-end manual test: one YouTube video with existing captions (fast path) and one without (Gladia path), across all three languages, confirming correct script rendering, romanization accuracy, translation quality, and (for YouTube) timestamps.
+- Confirm audio-only extraction + upload for a near-2-hour video completes within the 60-second function ceiling.
+- Confirm the kickoff/poll job pattern correctly handles a long video without any individual function call timing out.
+- Confirm Gladia's free 10-hour monthly quota and Google Translate's free 500K character monthly quota are both being tracked/logged.
+- Confirm Supabase keep-alive prevents project pausing.
+- Confirm RLS policies actually block cross-user data access (test with two accounts).
+- Confirm input validation rejects a non-YouTube URL, an internal/private IP URL, and a renamed non-video file upload.
+- Confirm pdfkit-generated PDFs render CJK text correctly (no missing glyphs, correct wrapping) across all three languages.
