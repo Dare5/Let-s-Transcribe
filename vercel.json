@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "api/spike-extract-audio.py": {
+      "maxDuration": 60
+    }
+  }
+}
