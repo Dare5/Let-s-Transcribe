@@ -44,6 +44,11 @@ def extract_and_upload(youtube_url):
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android"],
+            }
+        },
     }
 
     t_extract_start = time.time()
