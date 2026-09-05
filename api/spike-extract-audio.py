@@ -1,5 +1,6 @@
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
+import base64
 import json
 import os
 import time
@@ -10,6 +11,17 @@ import requests
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+YOUTUBE_COOKIES_B64 = os.environ.get("YOUTUBE_COOKIES_B64")
+COOKIES_PATH = "/tmp/cookies.txt"
+
+
+def write_cookies_file():
+    if not YOUTUBE_COOKIES_B64:
+        return None
+    if not os.path.exists(COOKIES_PATH):
+        with open(COOKIES_PATH, "wb") as f:
+            f.write(base64.b64decode(YOUTUBE_COOKIES_B64))
+    return COOKIES_PATH
 
 
 class handler(BaseHTTPRequestHandler):
@@ -44,12 +56,11 @@ def extract_and_upload(youtube_url):
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["android"],
-            }
-        },
     }
+
+    cookies_path = write_cookies_file()
+    if cookies_path:
+        ydl_opts["cookiefile"] = cookies_path
 
     t_extract_start = time.time()
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
