@@ -2,6 +2,9 @@
   "functions": {
     "api/spike-extract-audio.py": {
       "maxDuration": 60
+    },
+    "api/spike-extract-audio-upload.py": {
+      "maxDuration": 60
     }
   }
 }
