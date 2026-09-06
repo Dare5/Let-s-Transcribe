@@ -37,7 +37,12 @@ class handler(BaseHTTPRequestHandler):
             result = extract_and_upload(youtube_url)
             self._send_json(200, result)
         except Exception as e:
-            self._send_json(500, {"error": str(e)})
+            debug = {"error": str(e)}
+            try:
+                debug["available_formats"] = list_formats(youtube_url)
+            except Exception as e2:
+                debug["format_lookup_error"] = str(e2)
+            self._send_json(500, debug)
 
     def _send_json(self, status, payload):
         body = json.dumps(payload).encode()
@@ -45,6 +50,36 @@ class handler(BaseHTTPRequestHandler):
         self.send_header("Content-type", "application/json")
         self.end_headers()
         self.wfile.write(body)
+
+
+def list_formats(youtube_url):
+    ydl_opts = {
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android_vr", "web_safari", "web_embedded"],
+            }
+        },
+    }
+    cookies_path = write_cookies_file()
+    if cookies_path:
+        ydl_opts["cookiefile"] = cookies_path
+
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(youtube_url, download=False)
+
+    return [
+        {
+            "format_id": f.get("format_id"),
+            "ext": f.get("ext"),
+            "acodec": f.get("acodec"),
+            "vcodec": f.get("vcodec"),
+            "filesize": f.get("filesize") or f.get("filesize_approx"),
+        }
+        for f in info.get("formats", [])
+    ]
 
 
 def extract_and_upload(youtube_url):
