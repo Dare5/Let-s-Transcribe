@@ -90,6 +90,14 @@ Both of these should be proven out in isolation (30-60 min each) before building
 
 If either spike fails, the fallback is the same for both: revisit whether that one piece needs to move to a VM (which reopens the domain/Caddy question) — not necessarily the whole architecture.
 
+### Outcome of Spike 1 (actually run)
+
+YouTube-link extraction via `yt-dlp` turned out to be blocked by YouTube's anti-bot measures in ways that couldn't be resolved within spike scope: tried Android client emulation, then cookie-based auth from a dedicated throwaway Google account (to bound account-ban risk), then multiple PO-token-exempt player clients verified against yt-dlp's own current documentation — each attempt got past the previous error only to hit a new one, ending at "none of these clients return any usable format for this video." Setting up the actual durable fix (a PO-token provider plugin) would require a persistent companion server, which conflicts with this project's no-VM/no-persistent-server constraint. **Decision: defer YouTube-link ingestion** (not deleted — revisit later if there's appetite for the PO-token-provider infrastructure).
+
+The spike was re-scoped to the other input method the plan already included: direct video upload. That path needed `ffmpeg` for real (to strip audio out of a combined video file) — used `imageio-ffmpeg` instead of `static-ffmpeg`, since it bundles its binary inside the installed package rather than downloading one at runtime, avoiding a filesystem-write risk. This path also surfaced that Supabase Storage's free tier hard-caps every file at 50MB account-wide (not just a bucket setting) — which would have blocked genuinely long uploads regardless of Vercel's 60-second limit. Given the actual primary user's real usage pattern (short 10-20 minute personal clips, not full-length content), the fix was to **revise the limits** (see "Limits" section) rather than build client-side (`ffmpeg.wasm`) extraction to work around the cap — that remains a documented option if longer uploads are ever needed later.
+
+Confirmed working end-to-end: upload → download into function → `ffmpeg` audio extraction → upload extracted audio to Storage, well within the 60-second ceiling for a real test file.
+
 ## Free-tier budgeting
 
 - **Gladia**: 10 hours of audio/video per month, resets monthly, never rolls over. A 1-hour video consumes ~10% of the monthly quota. Caption fast-path videos don't touch this quota at all.
@@ -104,7 +112,13 @@ Google sign-in only — gates job submission, scopes Library per user.
 
 ## Limits
 
-2-hour video-length cap, no daily quota.
+**Revised during Phase 1 Step 2** (superseding the original 2-hour cap below): direct video upload is capped at **20 minutes and 45MB**, matching real personal usage (short clips, not full-length content) and Supabase Storage's free-tier 50MB hard ceiling per file (45MB leaves a safety margin below it). No daily quota.
+
+The 45MB limit is enforced in application code (checked before upload/processing, with a clear error to the user), not via Supabase's bucket-level file size setting — simpler, and avoids depending on a dashboard setting that wasn't editable when tried.
+
+YouTube-link ingestion is deferred (see "What changed" below) — if revisited later, it could reasonably support a longer cap (up to ~1 hour), since it doesn't hit the same Storage file-size constraint the same way, but would need its own dedicated design work given yt-dlp's fragility against YouTube's anti-bot measures.
+
+*Original v4 text, kept for history:* 2-hour video-length cap, no daily quota.
 
 ## Data retention
 
