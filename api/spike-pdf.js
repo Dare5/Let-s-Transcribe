@@ -45,7 +45,7 @@ module.exports = (req, res) => {
 
   for (const sentence of SENTENCES) {
     doc.font(FONTS[sentence.lang]).fontSize(16).text(sentence.original, { width: textWidth });
-    doc.font('Helvetica-Oblique').fontSize(11).fillColor('#555').text(sentence.romanization, { width: textWidth });
+    doc.font(FONTS[sentence.lang]).fontSize(11).fillColor('#555').text(sentence.romanization, { width: textWidth });
     doc.font('Helvetica').fontSize(12).fillColor('#000').text(sentence.translation, { width: textWidth });
     doc.font('Helvetica').fontSize(9).fillColor('#888').text(sentence.timestamp, { width: textWidth });
     doc.fillColor('#000');
