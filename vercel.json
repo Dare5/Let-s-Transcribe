@@ -7,7 +7,7 @@
       "maxDuration": 60
     },
     "api/spike-pdf.js": {
-      "includeFiles": "fonts/**"
+      "includeFiles": "{fonts/**,node_modules/pdfkit/js/standard-fonts/**}"
     }
   }
 }
