@@ -98,6 +98,14 @@ The spike was re-scoped to the other input method the plan already included: dir
 
 Confirmed working end-to-end: upload → download into function → `ffmpeg` audio extraction → upload extracted audio to Storage, well within the 60-second ceiling for a real test file.
 
+### Outcome of Spike 2 (actually run)
+
+Confirmed working: a Node function using `pdfkit` correctly renders Chinese, Japanese, and Korean text with embedded per-language Noto Sans CJK fonts (~16MB each, ~49MB total for all three) — no missing glyphs, correct line-wrapping for longer sentences. Deployment succeeded without hitting Vercel's size limits.
+
+Two real bugs surfaced and fixed along the way, worth remembering for the actual PDF-generation build:
+1. **Vercel doesn't auto-detect font files as function dependencies.** Both our own embedded fonts and `pdfkit`'s own built-in standard fonts (Helvetica etc., which it loads dynamically rather than via a traceable `require()`) needed to be explicitly declared via `vercel.json`'s `functions.<file>.includeFiles`, or the deployed function crashes with `Cannot find module`.
+2. **`pdfkit`'s built-in standard fonts (Helvetica/Times/Courier) can't render Pinyin/Hepburn romanization correctly** — they use a legacy 8-bit encoding that doesn't cover the accented "macron" vowels (ī, ā, ō, etc.) those romanization systems need, silently producing garbled text instead of an error. Fix: render romanization text using the same embedded Noto font as the original-script line (which has full Unicode coverage), not a built-in standard font — costs the italic styling `Helvetica-Oblique` gave for free, gained upright text instead, a fine trade for correctness.
+
 ## Free-tier budgeting
 
 - **Gladia**: 10 hours of audio/video per month, resets monthly, never rolls over. A 1-hour video consumes ~10% of the monthly quota. Caption fast-path videos don't touch this quota at all.
