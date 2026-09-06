@@ -1,5 +1,5 @@
 from http.server import BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, quote
 import json
 import os
 import time
@@ -43,7 +43,7 @@ def extract_and_upload(video_object):
 
     t_download_start = time.time()
     resp = requests.get(
-        f"{SUPABASE_URL}/storage/v1/object/videos/{video_object}",
+        f"{SUPABASE_URL}/storage/v1/object/videos/{quote(video_object)}",
         headers={"Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}"},
     )
     if resp.status_code >= 300:
