@@ -56,6 +56,11 @@ def extract_and_upload(youtube_url):
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["default", "web_embedded"],
+            }
+        },
     }
 
     cookies_path = write_cookies_file()
