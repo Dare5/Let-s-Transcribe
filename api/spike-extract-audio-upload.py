@@ -44,7 +44,10 @@ def extract_and_upload(video_object):
     t_download_start = time.time()
     resp = requests.get(
         f"{SUPABASE_URL}/storage/v1/object/videos/{quote(video_object)}",
-        headers={"Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}"},
+        headers={
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+        },
     )
     if resp.status_code >= 300:
         raise RuntimeError(f"Failed to download video ({resp.status_code}): {resp.text}")
@@ -71,6 +74,7 @@ def extract_and_upload(video_object):
             f"{SUPABASE_URL}/storage/v1/object/audio/{object_name}",
             headers={
                 "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+                "apikey": SUPABASE_SERVICE_ROLE_KEY,
                 "Content-Type": "audio/mpeg",
             },
             data=f,

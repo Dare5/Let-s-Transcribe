@@ -121,6 +121,7 @@ def extract_and_upload(youtube_url):
             f"{SUPABASE_URL}/storage/v1/object/audio/{object_name}",
             headers={
                 "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+                "apikey": SUPABASE_SERVICE_ROLE_KEY,
                 "Content-Type": content_type,
             },
             data=f,
