@@ -58,7 +58,7 @@ def extract_and_upload(youtube_url):
         "no_warnings": True,
         "extractor_args": {
             "youtube": {
-                "player_client": ["default", "web_embedded"],
+                "player_client": ["android_vr", "web_safari", "web_embedded"],
             }
         },
     }
