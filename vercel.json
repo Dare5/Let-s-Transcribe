@@ -8,6 +8,9 @@
     },
     "api/spike-pdf.js": {
       "includeFiles": "{fonts/**,node_modules/pdfkit/js/standard-fonts/**}"
+    },
+    "api/start-job.py": {
+      "maxDuration": 60
     }
   }
 }
