@@ -160,6 +160,7 @@ def start_job(user_id, video_path, language):
             "status": "transcribing",
             "source_type": "upload",
             "language": language,
+            "video_title": os.path.basename(video_path),
             "gladia_job_id": gladia_job_id,
             "audio_storage_path": audio_object_name,
         },
