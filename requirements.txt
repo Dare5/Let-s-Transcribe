@@ -2,4 +2,3 @@ requests
 imageio-ffmpeg
 sudachipy
 sudachidict_small
-romkan

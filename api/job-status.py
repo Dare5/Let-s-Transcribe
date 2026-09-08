@@ -4,7 +4,6 @@ import json
 import os
 
 import requests
-import romkan
 from sudachipy import tokenizer as sudachi_tokenizer
 from sudachipy import dictionary as sudachi_dictionary
 
@@ -133,11 +132,95 @@ def translate_batch(texts, source_language):
     return [item["translations"][0]["text"] for item in resp.json()]
 
 
+_KATAKANA_MAP = {
+    "ア": "a", "イ": "i", "ウ": "u", "エ": "e", "オ": "o",
+    "カ": "ka", "キ": "ki", "ク": "ku", "ケ": "ke", "コ": "ko",
+    "ガ": "ga", "ギ": "gi", "グ": "gu", "ゲ": "ge", "ゴ": "go",
+    "サ": "sa", "シ": "shi", "ス": "su", "セ": "se", "ソ": "so",
+    "ザ": "za", "ジ": "ji", "ズ": "zu", "ゼ": "ze", "ゾ": "zo",
+    "タ": "ta", "チ": "chi", "ツ": "tsu", "テ": "te", "ト": "to",
+    "ダ": "da", "ヂ": "ji", "ヅ": "zu", "デ": "de", "ド": "do",
+    "ナ": "na", "ニ": "ni", "ヌ": "nu", "ネ": "ne", "ノ": "no",
+    "ハ": "ha", "ヒ": "hi", "フ": "fu", "ヘ": "he", "ホ": "ho",
+    "バ": "ba", "ビ": "bi", "ブ": "bu", "ベ": "be", "ボ": "bo",
+    "パ": "pa", "ピ": "pi", "プ": "pu", "ペ": "pe", "ポ": "po",
+    "マ": "ma", "ミ": "mi", "ム": "mu", "メ": "me", "モ": "mo",
+    "ヤ": "ya", "ユ": "yu", "ヨ": "yo",
+    "ラ": "ra", "リ": "ri", "ル": "ru", "レ": "re", "ロ": "ro",
+    "ワ": "wa", "ヲ": "o", "ン": "n", "ヴ": "vu",
+    "ァ": "a", "ィ": "i", "ゥ": "u", "ェ": "e", "ォ": "o",
+}
+
+_YOUON_MAP = {
+    "キャ": "kya", "キュ": "kyu", "キョ": "kyo",
+    "ギャ": "gya", "ギュ": "gyu", "ギョ": "gyo",
+    "シャ": "sha", "シュ": "shu", "ショ": "sho",
+    "ジャ": "ja", "ジュ": "ju", "ジョ": "jo",
+    "チャ": "cha", "チュ": "chu", "チョ": "cho",
+    "ヂャ": "ja", "ヂュ": "ju", "ヂョ": "jo",
+    "ニャ": "nya", "ニュ": "nyu", "ニョ": "nyo",
+    "ヒャ": "hya", "ヒュ": "hyu", "ヒョ": "hyo",
+    "ビャ": "bya", "ビュ": "byu", "ビョ": "byo",
+    "ピャ": "pya", "ピュ": "pyu", "ピョ": "pyo",
+    "ミャ": "mya", "ミュ": "myu", "ミョ": "myo",
+    "リャ": "rya", "リュ": "ryu", "リョ": "ryo",
+    "ファ": "fa", "フィ": "fi", "フェ": "fe", "フォ": "fo",
+    "ティ": "ti", "トゥ": "tu", "ディ": "di", "ドゥ": "du",
+    "ウィ": "wi", "ウェ": "we", "ウォ": "wo",
+    "ジェ": "je", "チェ": "che", "シェ": "she",
+    "ツァ": "tsa", "ツィ": "tsi", "ツェ": "tse", "ツォ": "tso",
+    "ヴァ": "va", "ヴィ": "vi", "ヴェ": "ve", "ヴォ": "vo",
+    "イェ": "ye",
+}
+
+_VOWEL_MACRON = {"a": "ā", "i": "ī", "u": "ū", "e": "ē", "o": "ō"}
+
+
+def _katakana_to_hepburn(kana):
+    result = []
+    i = 0
+    n = len(kana)
+    while i < n:
+        ch = kana[i]
+
+        if ch == "ー":
+            if result and result[-1] and result[-1][-1] in _VOWEL_MACRON:
+                result[-1] = result[-1][:-1] + _VOWEL_MACRON[result[-1][-1]]
+            i += 1
+            continue
+
+        if ch == "ッ":
+            i += 1
+            next_romaji = None
+            if i + 1 < n and kana[i:i + 2] in _YOUON_MAP:
+                next_romaji = _YOUON_MAP[kana[i:i + 2]]
+            elif i < n and kana[i] in _KATAKANA_MAP:
+                next_romaji = _KATAKANA_MAP[kana[i]]
+            if next_romaji and next_romaji[0] not in "aiueo":
+                result.append(next_romaji[0])
+            continue
+
+        if i + 1 < n and kana[i:i + 2] in _YOUON_MAP:
+            result.append(_YOUON_MAP[kana[i:i + 2]])
+            i += 2
+            continue
+
+        if ch in _KATAKANA_MAP:
+            result.append(_KATAKANA_MAP[ch])
+            i += 1
+            continue
+
+        result.append(ch)
+        i += 1
+
+    return "".join(result)
+
+
 def romanize(text, language):
     if language != "ja":
         return None
     morphemes = _sudachi_tokenizer_obj.tokenize(text, _sudachi_mode)
-    words = [romkan.to_hepburn(m.reading_form()) for m in morphemes]
+    words = [_katakana_to_hepburn(m.reading_form()) for m in morphemes]
     return " ".join(w for w in words if w)
 
 
