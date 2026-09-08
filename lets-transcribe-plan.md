@@ -29,14 +29,14 @@ Not monetized. No ads, no paid tier, no Stripe. **No paid infrastructure** — t
 - Google sign-in via Supabase Auth
 
 **Backend — mixed runtime, all on Vercel serverless functions**
-- **Python function(s)**: video/caption fast-path check, `yt-dlp` (audio-only extraction) + `static-ffmpeg`, calls to Gladia (kick-off + poll) and Google Cloud Translation, romanization
+- **Python function(s)**: video/caption fast-path check, audio extraction (`imageio-ffmpeg`), calls to Gladia (kick-off + poll) and Azure Translator, romanization
 - **Node function**: PDF generation via `pdfkit`
 - No VM, no Caddy, no domain purchase, no self-managed server, no Redis/worker — job coordination happens via a kick-off-then-poll pattern between short-lived functions and Supabase (storing job state/status)
 
 **Job coordination pattern**
 1. Frontend calls a "start job" function → it does the caption check, or extracts audio-only and kicks off Gladia's async job, writes job status to Supabase, and returns immediately (well within the 60s limit).
 2. Frontend polls a lightweight "check status" function every few seconds.
-3. Once Gladia's result is ready, a follow-up step calls Google Cloud Translation, romanizes, and triggers the Node PDF function.
+3. Once Gladia's result is ready, a follow-up step calls Azure Translator, romanizes, and triggers the Node PDF function.
 4. Frontend polls until the job status is "done," then shows the transcript and a PDF download link.
 
 **ASR (speech-to-text)**
@@ -44,12 +44,12 @@ Not monetized. No ads, no paid tier, no Stripe. **No paid infrastructure** — t
 - YouTube caption fast-path checked first (`youtube-transcript-api`/`yt-dlp`) — skips Gladia entirely when usable captions already exist
 
 **Translation**
-- **Google Cloud Translation API** (NMT, v2/v3)
+- **Azure AI Translator** (F0 free tier, 2,000,000 characters/month, recurring) — switched from Google Cloud Translation after hitting an unresolved Google-side billing signup bug (see "Outcome of Step 4" below)
 
 **Romanization**
-- `pypinyin` (Chinese)
-- `pykakasi`/`cutlet` (Japanese)
-- `korean-romanizer` (Korean)
+- `pypinyin` (Chinese) — planned for Phase 2, not yet verified
+- `SudachiPy` + a hand-written katakana→Hepburn converter (Japanese) — verified working; see "Outcome of Step 4" below for why this replaced the originally-planned `pykakasi`/`cutlet`
+- `korean-romanizer` (Korean) — planned for Phase 2, not yet verified
 
 **PDF generation**
 - `pdfkit` (Node.js) — flowing-text layout, manual pagination via `doc.y` checks
@@ -70,7 +70,7 @@ Not monetized. No ads, no paid tier, no Stripe. **No paid infrastructure** — t
 1. Caption fast-path check — if usable captions exist, skip ASR entirely and go straight to translation.
 2. If no captions: extract audio-only (`yt-dlp -f bestaudio` + `static-ffmpeg`), upload to Supabase Storage, kick off Gladia's async job with that URL, return immediately.
 3. Poll Gladia until the transcript is ready.
-4. Send resulting text to Google Cloud Translation.
+4. Send resulting text to Azure Translator.
 5. Romanize (Chinese/Japanese/Korean, per-language library).
 6. Assemble sentence-by-sentence layout and generate the PDF via the Node `pdfkit` function.
 7. Frontend polls for job completion; full transcript + PDF appear once ready.
@@ -111,10 +111,10 @@ Two real bugs surfaced and fixed along the way, worth remembering for the actual
 ## Free-tier budgeting
 
 - **Gladia**: 10 hours of audio/video per month, resets monthly, never rolls over. A 1-hour video consumes ~10% of the monthly quota. Caption fast-path videos don't touch this quota at all.
-- **Google Translate**: 500,000 characters/month free, resets monthly, never expires. A 10-minute video's transcript is roughly 10,000-15,000 characters; a 1-hour video is roughly 60,000-90,000 characters. Overage beyond the free tier is $20/million characters if ever exceeded.
+- **Azure Translator (F0 tier)**: 2,000,000 characters/month free, resets monthly, never expires (confirmed against Azure's own pricing page, not just secondary sources). A 10-minute video's transcript is roughly 10,000-15,000 characters; a 1-hour video is roughly 60,000-90,000 characters. Overage beyond the free tier would need a paid Azure tier if ever exceeded — with a 20-minute upload cap, this is very unlikely to happen in practice.
 - **Vercel Hobby**: function duration capped at 60 seconds max (10s default, configurable up to 60s) — this is the hard constraint driving the audio-only extraction and kickoff/poll split above. No paid tier is in scope for this project.
-- Caption fast-path reduces Gladia usage significantly but does **not** reduce Google Translate usage — captions still need translating.
-- Practical note: send clean, unformatted text to the Translate API (translate first, format afterward) — Google counts every character including markup.
+- Caption fast-path reduces Gladia usage significantly but does **not** reduce Azure Translator usage — captions still need translating.
+- Practical note: send clean, unformatted text to the Translate API (translate first, format afterward) — character-based pricing counts everything including markup.
 
 ## Auth
 
@@ -151,16 +151,31 @@ Public GitHub, MIT license, secrets in `.env` / `.env.example`.
 1. Set up the Vercel project (with both Python and Node functions configured) and the Supabase project (Google auth + schema for users/jobs/library). No VM, no domain purchase.
 2. Run the two pre-build spikes above (audio extraction timing, pdfkit CJK rendering) before writing the full pipeline.
 3. Build the caption fast-path + audio-only extraction + Gladia kickoff (Python function), plus the polling function and Supabase job-status tracking.
-4. Build the Google Cloud Translation call and romanization for the chosen language.
-5. Build the PDF generation Node function (`pdfkit`, per-language Noto Sans font, pagination).
+4. Build the translation call and romanization for the chosen language. **Done** — see "Outcome of Step 4" below.
+5. Build the PDF generation Node function (`pdfkit`, per-language Noto Sans font, pagination). **Done** — wired to run automatically once translation/romanization completes, verified against a real job's data end-to-end.
 6. Next.js frontend: Google sign-in, submit/status(polling)/download flow, a basic (unstyled) Library list.
 7. Security essentials (URL allowlisting/SSRF checks, file-type/size validation, RLS enabled), deploy, smoke test.
 
 **Deferred out of Phase 1** (not launch-blocking): two-account RLS test harness, Library page styling, timestamps.
 
+### Outcome of Step 4 (translation + romanization)
+
+**Translation**: Google Cloud Translation was abandoned before any code was written against it — signup hit an unresolved, actively-reported Google-side billing bug (error `OR_BACR2_44`, tried with two different cards, no fix found). Considered and rejected DeepL (its free API tier was retired mid-2026, replaced with a one-time 1M-character allowance rather than a recurring monthly one — not a fit for ongoing free use) and MyMemory (works with no signup at all, but is a translation-memory lookup rather than a pure NMT model, so quality is inconsistent for novel sentences). Settled on **Azure AI Translator**'s F0 free tier — confirmed directly against Azure's own pricing page that its 2M characters/month is a true recurring allowance, not a rate limit (a secondary source had conflated it with a same-numbered *hourly* rate-limit figure from Azure's docs — worth remembering these are two different things if revisiting this). Works correctly, verified against real translated output.
+
+**Romanization** (Japanese) went through three different libraries before landing on something that worked, each failing for a different reason:
+1. `pykakasi` — deployed fine, but converts kanji character-by-character with no grammar awareness, producing wrong readings depending on context (e.g. 間 → "kan" instead of "aida" in "この間"; the topic particle は → "ha" instead of "wa").
+2. `cutlet` — better accuracy in principle (real morphological analysis), but its required dictionary `unidic-lite` extracts to 249MB uncompressed, alone exceeding Vercel's 225MB function limit. Swapping to the smaller `ipadic` dictionary failed differently: `cutlet` is hard-coded to a fast tagger that can only parse `unidic`'s dictionary format, so `ipadic` crashed at runtime with "Unknown dictionary format." `cutlet` was a dead end regardless of dictionary choice.
+3. **`SudachiPy` (for grammar-aware tokenization) + a hand-written katakana→Hepburn converter** — the combination that actually works. `SudachiPy`'s own dictionary is small and properly packaged (no size issues). The original plan to pair it with `romkan` for the actual romaji conversion failed too — `romkan` depends on Python's `imp` module, removed entirely in Python 3.12 (Vercel's runtime), and hasn't been updated since roughly Python 3.3. Writing that conversion by hand removed the dependency risk for a piece of the problem that doesn't actually need a smart library (unlike kanji reading disambiguation, katakana→romaji is a small, fixed, well-documented rule set).
+
+Additional real bugs found and fixed once the above was working end-to-end, all still relevant if extending romanization to Chinese/Korean:
+- Gladia's transcript has spaces between words (unlike real Japanese) and punctuation marks; `SudachiPy` tokenizes those too, and returned a placeholder reading ("kigou," meaning "symbol") for them — fixed by skipping non-word tokens before converting.
+- The doubling consonant (っ/sokuon) didn't carry across when a word got split into two separate tokens (common in verb conjugations, e.g. 鳴って → "natte") — fixed by tracking morpheme boundaries through one continuous conversion pass instead of converting each token in isolation.
+- は and へ are fixed exceptions in Japanese orthography — pronounced "wa"/"e" specifically when used as grammatical particles, not their normal "ha"/"he". `SudachiPy` correctly tags this grammatically but doesn't adjust the reading field for it — fixed with a small manual override for these two known cases.
+- A number directly touching a counter word (e.g. "1時" = "1 o'clock") needs to be read as one unit for the right pronunciation ("ichi-ji," not "ichi" + "toki" as if 時 stood alone) — but Gladia's space between them broke this recognition. Fixed narrowly (joining just number+counter gaps via regex before tokenizing), since blanket-stripping all spaces fixed this but broke other cases that were already working correctly (e.g. "kono aida").
+
 ### Phase 2 — Language expansion
 
-8. Add Chinese: point Google Translate at the Chinese language code, swap in `pypinyin` and the Noto Sans SC/TC font, test ASR/translation quality on real videos.
+8. Add Chinese: point Azure Translator at the Chinese language code, swap in `pypinyin` and the Noto Sans SC/TC font, test ASR/translation quality on real videos. Given how much real debugging Japanese's romanization needed (three different libraries tried before landing on one that worked — see "Outcome of Step 4"), don't assume `pypinyin` will work smoothly untested; budget real verification time for it too.
 9. Add Korean: same pattern, swap in `korean-romanizer` and Noto Sans KR.
 
 ### Phase 3 — Hardening & polish
@@ -174,7 +189,7 @@ Public GitHub, MIT license, secrets in `.env` / `.env.example`.
 - End-to-end manual test: one YouTube video with existing captions (fast path) and one without (Gladia path), across all three languages, confirming correct script rendering, romanization accuracy, translation quality, and (for YouTube) timestamps.
 - Confirm audio-only extraction + upload for a near-2-hour video completes within the 60-second function ceiling.
 - Confirm the kickoff/poll job pattern correctly handles a long video without any individual function call timing out.
-- Confirm Gladia's free 10-hour monthly quota and Google Translate's free 500K character monthly quota are both being tracked/logged.
+- Confirm Gladia's free 10-hour monthly quota and Azure Translator's free 2M character monthly quota are both being tracked/logged.
 - Confirm Supabase keep-alive prevents project pausing.
 - Confirm RLS policies actually block cross-user data access (test with two accounts).
 - Confirm input validation rejects a non-YouTube URL, an internal/private IP URL, and a renamed non-video file upload.
