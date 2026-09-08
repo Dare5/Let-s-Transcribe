@@ -4,7 +4,7 @@ import json
 import os
 
 import requests
-import pykakasi
+import cutlet
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY")
@@ -14,7 +14,7 @@ AZURE_TRANSLATOR_KEY = os.environ.get("AZURE_TRANSLATOR_KEY")
 AZURE_TRANSLATOR_REGION = os.environ.get("AZURE_TRANSLATOR_REGION")
 AZURE_TRANSLATOR_ENDPOINT = os.environ.get("AZURE_TRANSLATOR_ENDPOINT", "").rstrip("/")
 
-_kakasi = pykakasi.kakasi()
+_katsu = cutlet.Cutlet()
 
 
 class handler(BaseHTTPRequestHandler):
@@ -132,7 +132,7 @@ def translate_batch(texts, source_language):
 
 def romanize(text, language):
     if language == "ja":
-        return " ".join(item["hepburn"] for item in _kakasi.convert(text))
+        return _katsu.romaji(text)
     return None
 
 

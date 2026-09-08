@@ -1,4 +1,5 @@
 yt-dlp
 requests
 imageio-ffmpeg
-pykakasi
+cutlet
+unidic-lite
