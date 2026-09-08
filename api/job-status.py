@@ -4,11 +4,17 @@ import json
 import os
 
 import requests
+import pykakasi
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY")
 SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
 GLADIA_API_KEY = os.environ.get("GLADIA_API_KEY")
+AZURE_TRANSLATOR_KEY = os.environ.get("AZURE_TRANSLATOR_KEY")
+AZURE_TRANSLATOR_REGION = os.environ.get("AZURE_TRANSLATOR_REGION")
+AZURE_TRANSLATOR_ENDPOINT = os.environ.get("AZURE_TRANSLATOR_ENDPOINT", "").rstrip("/")
+
+_kakasi = pykakasi.kakasi()
 
 
 class handler(BaseHTTPRequestHandler):
@@ -76,10 +82,11 @@ def refresh_from_gladia(job):
     gladia_status = gladia_job["status"]
 
     if gladia_status == "done":
-        sentences = gladia_job["result"]["transcription"]["sentences"]
-        update_job(job["id"], {"status": "done", "transcript": sentences})
+        raw_sentences = gladia_job["result"]["transcription"]["sentences"]
+        transcript = enrich_sentences(raw_sentences, job["language"])
+        update_job(job["id"], {"status": "done", "transcript": transcript})
         job["status"] = "done"
-        job["transcript"] = sentences
+        job["transcript"] = transcript
     elif gladia_status == "error":
         error_message = str(gladia_job.get("error", "Gladia transcription failed"))
         update_job(job["id"], {"status": "error", "error_message": error_message})
@@ -88,6 +95,45 @@ def refresh_from_gladia(job):
     # queued / processing: leave the job as "transcribing", nothing to update yet
 
     return job
+
+
+def enrich_sentences(sentences, language):
+    original_texts = [s["sentence"] for s in sentences]
+    translations = translate_batch(original_texts, source_language=language)
+
+    enriched = []
+    for sentence, translation in zip(sentences, translations):
+        original = sentence["sentence"]
+        enriched.append({
+            "original": original,
+            "romanization": romanize(original, language),
+            "translation": translation,
+            "start": sentence["start"],
+            "end": sentence["end"],
+        })
+    return enriched
+
+
+def translate_batch(texts, source_language):
+    resp = requests.post(
+        f"{AZURE_TRANSLATOR_ENDPOINT}/translate",
+        params={"api-version": "3.0", "from": source_language, "to": "en"},
+        headers={
+            "Ocp-Apim-Subscription-Key": AZURE_TRANSLATOR_KEY,
+            "Ocp-Apim-Subscription-Region": AZURE_TRANSLATOR_REGION,
+            "Content-Type": "application/json",
+        },
+        json=[{"Text": text} for text in texts],
+    )
+    if resp.status_code >= 300:
+        raise RuntimeError(f"Azure Translator failed ({resp.status_code}): {resp.text}")
+    return [item["translations"][0]["text"] for item in resp.json()]
+
+
+def romanize(text, language):
+    if language == "ja":
+        return " ".join(item["hepburn"] for item in _kakasi.convert(text))
+    return None
 
 
 def update_job(job_id, fields):
