@@ -5,6 +5,7 @@ import os
 
 import requests
 import cutlet
+import ipadic
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY")
@@ -14,7 +15,7 @@ AZURE_TRANSLATOR_KEY = os.environ.get("AZURE_TRANSLATOR_KEY")
 AZURE_TRANSLATOR_REGION = os.environ.get("AZURE_TRANSLATOR_REGION")
 AZURE_TRANSLATOR_ENDPOINT = os.environ.get("AZURE_TRANSLATOR_ENDPOINT", "").rstrip("/")
 
-_katsu = cutlet.Cutlet()
+_katsu = cutlet.Cutlet(mecab_args=ipadic.MECAB_ARGS)
 
 
 class handler(BaseHTTPRequestHandler):

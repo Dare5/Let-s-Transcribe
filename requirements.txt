@@ -1,4 +1,4 @@
 requests
 imageio-ffmpeg
 cutlet
-unidic-lite
+ipadic
