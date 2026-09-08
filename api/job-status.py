@@ -15,6 +15,7 @@ GLADIA_API_KEY = os.environ.get("GLADIA_API_KEY")
 AZURE_TRANSLATOR_KEY = os.environ.get("AZURE_TRANSLATOR_KEY")
 AZURE_TRANSLATOR_REGION = os.environ.get("AZURE_TRANSLATOR_REGION")
 AZURE_TRANSLATOR_ENDPOINT = os.environ.get("AZURE_TRANSLATOR_ENDPOINT", "").rstrip("/")
+INTERNAL_API_SECRET = os.environ.get("INTERNAL_API_SECRET")
 
 _sudachi_tokenizer_obj = sudachi_dictionary.Dictionary(dict_type="small").create()
 _sudachi_mode = sudachi_tokenizer.Tokenizer.SplitMode.C
@@ -87,9 +88,18 @@ def refresh_from_gladia(job):
     if gladia_status == "done":
         raw_sentences = gladia_job["result"]["transcription"]["sentences"]
         transcript = enrich_sentences(raw_sentences, job["language"])
-        update_job(job["id"], {"status": "done", "transcript": transcript})
-        job["status"] = "done"
-        job["transcript"] = transcript
+
+        fields = {"status": "done", "transcript": transcript}
+        try:
+            fields["pdf_storage_path"] = generate_pdf(job, transcript)
+        except Exception:
+            # PDF generation is a bonus deliverable, not the core result — a
+            # failure here shouldn't throw away a successful transcription.
+            # pdf_storage_path just stays unset; it can be retried later.
+            pass
+
+        update_job(job["id"], fields)
+        job.update(fields)
     elif gladia_status == "error":
         error_message = str(gladia_job.get("error", "Gladia transcription failed"))
         update_job(job["id"], {"status": "error", "error_message": error_message})
@@ -98,6 +108,26 @@ def refresh_from_gladia(job):
     # queued / processing: leave the job as "transcribing", nothing to update yet
 
     return job
+
+
+def generate_pdf(job, transcript):
+    resp = requests.post(
+        "https://lets-transcribe.vercel.app/api/generate-pdf",
+        headers={
+            "X-Internal-Secret": INTERNAL_API_SECRET,
+            "Content-Type": "application/json",
+        },
+        json={
+            "job_id": job["id"],
+            "user_id": job["user_id"],
+            "language": job["language"],
+            "video_title": job.get("video_title"),
+            "sentences": transcript,
+        },
+    )
+    if resp.status_code >= 300:
+        raise RuntimeError(f"PDF generation failed ({resp.status_code}): {resp.text}")
+    return resp.json()["pdf_storage_path"]
 
 
 def enrich_sentences(sentences, language):
