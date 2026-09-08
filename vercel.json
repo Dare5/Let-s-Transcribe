@@ -1,11 +1,5 @@
 {
   "functions": {
-    "api/spike-extract-audio.py": {
-      "maxDuration": 60
-    },
-    "api/spike-extract-audio-upload.py": {
-      "maxDuration": 60
-    },
     "api/spike-pdf.js": {
       "includeFiles": "{fonts/**,node_modules/pdfkit/js/standard-fonts/**}"
     },
