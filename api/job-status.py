@@ -92,7 +92,8 @@ def refresh_from_gladia(job):
         fields = {"status": "done", "transcript": transcript}
         try:
             fields["pdf_storage_path"] = generate_pdf(job, transcript)
-        except Exception:
+        except Exception as e:
+            print(f"PDF generation failed for job {job['id']}: {e}")
             # PDF generation is a bonus deliverable, not the core result — a
             # failure here shouldn't throw away a successful transcription.
             # pdf_storage_path just stays unset; it can be retried later.
