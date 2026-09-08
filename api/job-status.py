@@ -216,11 +216,25 @@ def _katakana_to_hepburn(kana):
     return "".join(result)
 
 
+_PUNCTUATION = set("、。！？「」『』・…—―,.!?\"'()[]{}")
+
+
+def _is_content_token(surface):
+    stripped = surface.strip()
+    if not stripped:
+        return False
+    return not all(c in _PUNCTUATION for c in stripped)
+
+
 def romanize(text, language):
     if language != "ja":
         return None
     morphemes = _sudachi_tokenizer_obj.tokenize(text, _sudachi_mode)
-    words = [_katakana_to_hepburn(m.reading_form()) for m in morphemes]
+    words = [
+        _katakana_to_hepburn(m.reading_form())
+        for m in morphemes
+        if _is_content_token(m.surface())
+    ]
     return " ".join(w for w in words if w)
 
 
