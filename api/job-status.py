@@ -2,6 +2,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 import json
 import os
+import re
 
 import requests
 from sudachipy import tokenizer as sudachi_tokenizer
@@ -176,12 +177,23 @@ _YOUON_MAP = {
 _VOWEL_MACRON = {"a": "ā", "i": "ī", "u": "ū", "e": "ē", "o": "ō"}
 
 
+_BOUNDARY = "\x00"
+
+
 def _katakana_to_hepburn(kana):
     result = []
     i = 0
     n = len(kana)
+    suppress_next_boundary = False
     while i < n:
         ch = kana[i]
+
+        if ch == _BOUNDARY:
+            if not suppress_next_boundary:
+                result.append(" ")
+            suppress_next_boundary = False
+            i += 1
+            continue
 
         if ch == "ー":
             if result and result[-1] and result[-1][-1] in _VOWEL_MACRON:
@@ -191,13 +203,19 @@ def _katakana_to_hepburn(kana):
 
         if ch == "ッ":
             i += 1
+            j = i
+            crossed_boundary = False
+            while j < n and kana[j] == _BOUNDARY:
+                j += 1
+                crossed_boundary = True
             next_romaji = None
-            if i + 1 < n and kana[i:i + 2] in _YOUON_MAP:
-                next_romaji = _YOUON_MAP[kana[i:i + 2]]
-            elif i < n and kana[i] in _KATAKANA_MAP:
-                next_romaji = _KATAKANA_MAP[kana[i]]
+            if j + 1 < n and kana[j:j + 2] in _YOUON_MAP:
+                next_romaji = _YOUON_MAP[kana[j:j + 2]]
+            elif j < n and kana[j] in _KATAKANA_MAP:
+                next_romaji = _KATAKANA_MAP[kana[j]]
             if next_romaji and next_romaji[0] not in "aiueo":
                 result.append(next_romaji[0])
+                suppress_next_boundary = crossed_boundary
             continue
 
         if i + 1 < n and kana[i:i + 2] in _YOUON_MAP:
@@ -226,16 +244,39 @@ def _is_content_token(surface):
     return not all(c in _PUNCTUATION for c in stripped)
 
 
+# は and へ are the two well-known fixed exceptions in Japanese orthography
+# where a grammatical particle is written with one character but pronounced
+# differently ("wa"/"e") than that character normally is ("ha"/"he").
+_PARTICLE_READING_OVERRIDES = {
+    ("は", "係助詞"): "ワ",
+    ("へ", "格助詞"): "エ",
+}
+
+
+def _reading_for(morpheme):
+    pos = morpheme.part_of_speech()
+    override = _PARTICLE_READING_OVERRIDES.get((morpheme.surface(), pos[1]))
+    return override if override else morpheme.reading_form()
+
+
+# Gladia puts a space between "1" and "時", but a number directly touching a
+# counter word needs to be read as one unit (e.g. "1時" -> "ichi-ji", not
+# "1" + "toki") for Sudachi to pick the right reading. Join just these
+# specific number+counter gaps rather than stripping all spaces, since
+# spaces elsewhere in Gladia's output help other tokenization decisions
+# (e.g. removing them entirely broke "この間" -> "kono aida").
+_COUNTER_WORDS = "時分秒月日年回人個歳円階冊台匹杯"
+_NUMBER_COUNTER_GAP = re.compile(rf"(\d)\s+([{_COUNTER_WORDS}])")
+
+
 def romanize(text, language):
     if language != "ja":
         return None
+    text = _NUMBER_COUNTER_GAP.sub(r"\1\2", text)
     morphemes = _sudachi_tokenizer_obj.tokenize(text, _sudachi_mode)
-    words = [
-        _katakana_to_hepburn(m.reading_form())
-        for m in morphemes
-        if _is_content_token(m.surface())
-    ]
-    return " ".join(w for w in words if w)
+    readings = [_reading_for(m) for m in morphemes if _is_content_token(m.surface())]
+    combined_kana = _BOUNDARY.join(readings)
+    return _katakana_to_hepburn(combined_kana).strip()
 
 
 def update_job(job_id, fields):
