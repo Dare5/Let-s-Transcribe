@@ -4,8 +4,9 @@ import json
 import os
 
 import requests
-import cutlet
-import ipadic
+import romkan
+from sudachipy import tokenizer as sudachi_tokenizer
+from sudachipy import dictionary as sudachi_dictionary
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY")
@@ -15,7 +16,8 @@ AZURE_TRANSLATOR_KEY = os.environ.get("AZURE_TRANSLATOR_KEY")
 AZURE_TRANSLATOR_REGION = os.environ.get("AZURE_TRANSLATOR_REGION")
 AZURE_TRANSLATOR_ENDPOINT = os.environ.get("AZURE_TRANSLATOR_ENDPOINT", "").rstrip("/")
 
-_katsu = cutlet.Cutlet(mecab_args=ipadic.MECAB_ARGS)
+_sudachi_tokenizer_obj = sudachi_dictionary.Dictionary(dict_type="small").create()
+_sudachi_mode = sudachi_tokenizer.Tokenizer.SplitMode.C
 
 
 class handler(BaseHTTPRequestHandler):
@@ -132,9 +134,11 @@ def translate_batch(texts, source_language):
 
 
 def romanize(text, language):
-    if language == "ja":
-        return _katsu.romaji(text)
-    return None
+    if language != "ja":
+        return None
+    morphemes = _sudachi_tokenizer_obj.tokenize(text, _sudachi_mode)
+    words = [romkan.to_hepburn(m.reading_form()) for m in morphemes]
+    return " ".join(w for w in words if w)
 
 
 def update_job(job_id, fields):
