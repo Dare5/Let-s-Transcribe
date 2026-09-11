@@ -1,13 +1,28 @@
 {
-  "functions": {
-    "api/spike-pdf.js": {
-      "includeFiles": "{fonts/**,node_modules/pdfkit/js/standard-fonts/**}"
+  "services": {
+    "backend": {
+      "root": "backend/",
+      "functions": {
+        "api/spike-pdf.js": {
+          "includeFiles": "{fonts/**,node_modules/pdfkit/js/standard-fonts/**}"
+        },
+        "api/generate-pdf.js": {
+          "includeFiles": "{fonts/**,node_modules/pdfkit/js/standard-fonts/**}"
+        },
+        "api/start-job.py": {
+          "maxDuration": 60
+        },
+        "api/job-status.py": {
+          "maxDuration": 60
+        }
+      }
     },
-    "api/generate-pdf.js": {
-      "includeFiles": "{fonts/**,node_modules/pdfkit/js/standard-fonts/**}"
-    },
-    "api/start-job.py": {
-      "maxDuration": 60
+    "frontend": {
+      "root": "frontend/"
     }
-  }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": { "service": "backend" } },
+    { "source": "/(.*)", "destination": { "service": "frontend" } }
+  ]
 }

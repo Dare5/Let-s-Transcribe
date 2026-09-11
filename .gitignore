@@ -1,5 +1,6 @@
 node_modules/
 .vercel/
+.next/
 __pycache__/
 *.pyc
 .env
